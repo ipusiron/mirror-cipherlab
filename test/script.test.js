@@ -6,6 +6,20 @@ import { read } from './load.js';
 // 実際の挙動はブラウザーで確認する（README の「テスト」の節）。
 const script = read('script.js');
 
+test('処理待ちの文を確定してから出力し、空の結果で転送先を消さない', () => {
+  for (const button of ['btnCopyOut', 'btnDownload', 'btnSolveFromOutput']) {
+    const handler = script.slice(script.indexOf(button + '.addEventListener('));
+    assert.match(handler, /^.*\{\s*flushUpdate\(\)/);
+  }
+  assert.match(script, /function downloadPng\(\) \{\s*flushUpdate\(\)/);
+  assert.match(script, /if \(!lastResult\) return;\s*elSolveInput\.value = lastResult/);
+});
+
+test('編集前の共有URLと古いコピーの応答を破棄', () => {
+  assert.match(script, /function resetOutputActions\(\)[^}]*copyRevision\+\+[^}]*elShareUrl\.value = ""/);
+  assert.match(script, /if \(revision !== copyRevision\) return/);
+});
+
 test('localStorage を例外ごと包み、使えない環境でも止まらない', () => {
   assert.ok(script.includes('function withStorage'), 'localStorage を包む関数がない');
   assert.match(script, /try \{\s*return action\(window\.localStorage\);\s*\} catch/);
