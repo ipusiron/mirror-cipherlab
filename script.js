@@ -186,11 +186,14 @@
     return navigator.clipboard.writeText(text);
   }
 
+  let copyRevision = 0;
   function copyText(text) {
+    if (!text) return;
+    const revision = ++copyRevision;
     writeClipboard(text).then(() => {
-      showToast(t("toast.copied"));
+      if (revision === copyRevision) showToast(t("toast.copied"));
     }).catch(() => {
-      showToast(t("toast.copyFailed"));
+      if (revision === copyRevision) showToast(t("toast.copyFailed"));
     });
   }
 
@@ -255,7 +258,23 @@
     });
   }
 
+  function resetOutputActions() {
+    copyRevision++;
+    clearTimeout(toastTimer);
+    toast.classList.remove("show");
+    shareMessage = null;
+    elShareUrl.value = "";
+    elShareBox.hidden = true;
+    renderShareStatus();
+    pngMessage = null;
+    renderPngStatus();
+    btnCopyIn.disabled = btnCopyOut.disabled = btnSolveFromOutput.disabled = !elInput.value;
+  }
+
   function update() {
+    clearTimeout(timer);
+    timer = 0;
+    resetOutputActions();
     lastResult = Core.transform(elInput.value, readOptions());
     elStepRev.textContent = lastResult;
     renderMirrored(lastResult, elReversal.value, elMirror.value);
@@ -438,6 +457,7 @@
   }
 
   function solveNow() {
+    clearTimeout(solveTimer);
     const text = elSolveInput.value;
     lastSolved = text ? Solver.solve(text, { lang: elSolveLang.value }) : null;
     renderSolve();
@@ -446,13 +466,21 @@
   let solveTimer = 0;
   function scheduleSolve() {
     clearTimeout(solveTimer);
+    lastSolved = null;
+    renderSolve();
     solveTimer = setTimeout(solveNow, DEBOUNCE_MS);
   }
 
   let timer = 0;
+  // 長文の更新待ちでも、コピー・保存・転送には最新の文を使う。
+  function flushUpdate() {
+    if (timer) update();
+  }
+
   function scheduleUpdate() {
     clearTimeout(timer);
     if (elInput.value.length > DEBOUNCE_LENGTH) {
+      resetOutputActions();
       timer = setTimeout(update, DEBOUNCE_MS);
     } else {
       update();
@@ -487,6 +515,7 @@
    * Step 2 の鏡像は CSS の変形なので画像には入らない。canvas に描き直して同じ変形を掛ける。
    */
   function downloadPng() {
+    flushUpdate();
     const canvas = document.createElement("canvas");
     const light = currentTheme() === "light";
     let info;
@@ -563,11 +592,14 @@
 
   /** 共有URLを作ってコピーし、URL と長さを画面にも出す（コピーできない環境でも手で選べるように）。 */
   function shareURL() {
+    flushUpdate();
+    const revision = ++copyRevision;
     const share = Core.shareUrl(location.href, currentState());
     const length = share.length.toLocaleString("en-US");
     elShareUrl.value = share.url;
     elShareBox.hidden = false;
     writeClipboard(share.url).then(() => "share.copied", () => "share.failed").then((key) => {
+      if (revision !== copyRevision) return;
       const parts = [{ key, vars: { length } }];
       if (share.warn) parts.push({ key: "share.long", vars: { length } });
       setShareMessage(parts, share.warn || key === "share.failed");
@@ -613,7 +645,10 @@
     elBlockSize.value = String(Core.clampBlockSize(elBlockSize.value));
     update();
   });
-  elFont.addEventListener("change", () => setFont(elFont.value));
+  elFont.addEventListener("change", () => {
+    setFont(elFont.value);
+    resetOutputActions();
+  });
   elExample.addEventListener("change", () => applyExample(elExample.value));
 
   btnClear.addEventListener("click", () => {
@@ -622,9 +657,16 @@
     update();
   });
 
-  btnCopyIn.addEventListener("click", () => copyText(elInput.value));
-  btnCopyOut.addEventListener("click", () => copyText(lastResult));
+  btnCopyIn.addEventListener("click", () => {
+    flushUpdate();
+    copyText(elInput.value);
+  });
+  btnCopyOut.addEventListener("click", () => {
+    flushUpdate();
+    copyText(lastResult);
+  });
   btnDownload.addEventListener("click", () => {
+    flushUpdate();
     const name = `mirror-cipherlab_${new Date().toISOString().replace(/[:.]/g, "-")}.txt`;
     downloadText(name, lastResult);
   });
@@ -634,6 +676,8 @@
   elSolveInput.addEventListener("input", scheduleSolve);
   elSolveLang.addEventListener("change", solveNow);
   btnSolveFromOutput.addEventListener("click", () => {
+    flushUpdate();
+    if (!lastResult) return;
     elSolveInput.value = lastResult;
     solveNow();
   });
@@ -649,7 +693,7 @@
   renderThemeButton();
   setFont(elFont.value);
   elReversal.value = "all";
-  loadFromHash();
   update();
+  loadFromHash();
   solveNow();
 })();
